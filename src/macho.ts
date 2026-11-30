@@ -1,9 +1,8 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import type { Finding, FuseAuditResult, MachoEntitlementsAuditResult } from "./types.ts";
 
-// CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xfade7171 (big-endian in Mach-O LC_CODE_SIGNATURE SuperBlob)
+// WHY(macho-cs-magic): Apple XNU CSMAGIC_EMBEDDED_ENTITLEMENTS big-endian header inside LC_CODE_SIGNATURE SuperBlob
 const CSMAGIC_EMBEDDED_ENTITLEMENTS = [0xfa, 0xde, 0x71, 0x71] as const;
 
 const TRACKED_ENTITLEMENTS = [
@@ -86,7 +85,6 @@ export function inspectMachoEntitlements(
     offsetHex = `0x${blob.offset.toString(16).padStart(8, "0")}`;
     xmlText = blob.xml;
   } else {
-    // Allow direct scanning of standalone entitlements.plist XML files
     const head = new TextDecoder().decode(buf.subarray(0, Math.min(buf.length, 4096)));
     if (head.includes("<plist") && head.includes("com.apple.security")) {
       offsetHex = "0x00000000";

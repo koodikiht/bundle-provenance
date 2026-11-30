@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import { createHash } from "node:crypto";
@@ -119,7 +118,6 @@ export function inspectAsarBuffer(buf: Uint8Array, archivePath = "app.asar"): As
             });
           }
         } catch {
-          // Ignore malformed non-manifest package.json fixtures
         }
       }
     }

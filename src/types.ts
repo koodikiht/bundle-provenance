@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";

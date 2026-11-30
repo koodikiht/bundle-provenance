@@ -1,9 +1,8 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import type { Finding, FuseAuditResult, FuseState, FuseStatus } from "./types.ts";
 
-// Official 32-byte Electron Fuse v1 sentinel ("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX")
+// WHY(electron-fuses): binary sentinel defined by @electron/fuses v1 wire format for locating embedded fuse bits
 export const FUSE_SENTINEL = new Uint8Array([
   0x64, 0x4c, 0x37, 0x70, 0x4b, 0x47, 0x64, 0x6e,
   0x4e, 0x7a, 0x37, 0x39, 0x36, 0x50, 0x62, 0x62,
@@ -24,9 +23,9 @@ const FUSE_V1_SCHEMA = [
 ] as const;
 
 function decodeFuseByte(b: number): FuseState {
-  if (b === 0x30) return "disabled"; // '0'
-  if (b === 0x31) return "enabled";  // '1'
-  if (b === 0x72) return "removed";  // 'r'
+  if (b === 0x30) return "disabled";
+  if (b === 0x31) return "enabled";
+  if (b === 0x72) return "removed";
   return "unknown";
 }
 

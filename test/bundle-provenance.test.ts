@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +18,7 @@ function buildSyntheticBinaryWithFuses(states: string): Uint8Array {
   const out = new Uint8Array(prefix.length + FUSE_SENTINEL.length + 2 + wireBytes.length + 32);
   out.set(prefix, 0);
   out.set(FUSE_SENTINEL, prefix.length);
-  out[prefix.length + FUSE_SENTINEL.length] = 1; // version 1
+  out[prefix.length + FUSE_SENTINEL.length] = 1;
   out[prefix.length + FUSE_SENTINEL.length + 1] = wireBytes.length;
   out.set(wireBytes, prefix.length + FUSE_SENTINEL.length + 2);
   return out;
@@ -98,7 +97,6 @@ function buildSyntheticAsarArchive(): Uint8Array {
 
 describe("bundle-provenance v0.1.0 core verification", () => {
   test("detects insecure Electron Fuse v1 bitmask and reports exact offset", () => {
-    // RunAsNode=1, CookieEnc=0, NodeOpts=1,CliInspect=1, AsarIntegrity=0, OnlyAsar=0, V8Snap=0, FilePriv=1
     const bin = buildSyntheticBinaryWithFuses("10110001");
     const res = inspectElectronFuses(bin, "TestApp.bin");
 
@@ -119,7 +117,6 @@ describe("bundle-provenance v0.1.0 core verification", () => {
   });
 
   test("passes hardened Electron Fuse v1 configuration without findings", () => {
-    // RunAsNode=0, CookieEnc=1, NodeOpts=0, CliInspect=0, AsarIntegrity=1, OnlyAsar=1, V8Snap=1, FilePriv=0
     const bin = buildSyntheticBinaryWithFuses("01001110");
     const res = inspectElectronFuses(bin, "HardenedApp.bin");
 
@@ -160,7 +157,7 @@ describe("bundle-provenance v0.1.0 core verification", () => {
     const res = inspectBundleAndSourceMap(
       code,
       map,
-      { zod: "^3.23.8" }, // @scure/bip39 and axios are undeclared!
+      { zod: "^3.23.8" },
       "dist/main.js",
     );
 
@@ -205,7 +202,7 @@ describe("bundle-provenance v0.1.0 core verification", () => {
     const machoStub = new Uint8Array(32 + blobLen + 16);
     machoStub.set([0xfa, 0xde, 0x71, 0x71], 32);
     const view = new DataView(machoStub.buffer);
-    view.setUint32(36, blobLen, false); // big-endian
+    view.setUint32(36, blobLen, false);
     machoStub.set(xmlBytes, 40);
 
     const hardenedFuses = inspectElectronFuses(buildSyntheticBinaryWithFuses("01001110"), "Framework");

@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import {
@@ -34,7 +33,6 @@ function hasNativeExecutableMagic(filePath: string): boolean {
     fd = openSync(filePath, "r");
     const hdr = new Uint8Array(4);
     if (readSync(fd, hdr, 0, 4, 0) < 4) return false;
-    // ELF (0x7f 'E' 'L' 'F'), PE ('M' 'Z'), or Mach-O / Universal fat headers
     if (hdr[0] === 0x7f && hdr[1] === 0x45 && hdr[2] === 0x4c && hdr[3] === 0x46) return true;
     if (hdr[0] === 0x4d && hdr[1] === 0x5a) return true;
     const be = ((hdr[0] << 24) >>> 0) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];

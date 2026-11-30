@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
 // SPDX-License-Identifier: MIT
 
 import { buildNpmPurl } from "./asar.ts";
@@ -28,7 +27,6 @@ const IGNORED_HOSTS = new Set([
 
 function parsePnpmSegment(pnpmSeg: string | undefined, fallbackName: string): { name: string; version: string } {
   if (pnpmSeg) {
-    // e.g. "@scope+pkg@1.2.3" or "lodash@4.17.21_peer"
     const normalized = pnpmSeg.replace(/^\+/, "").replace(/\+/g, "/");
     const atIdx = normalized.lastIndexOf("@");
     if (atIdx > 0) {
@@ -83,7 +81,6 @@ export function inspectBundleAndSourceMap(
     }
   }
 
-  // Parse webpack/esbuild/license banner comments (e.g., "@license pkg v1.2.3" or "/*! pkg@1.2.3 */")
   const bannerRe = /@license\s+((?:@[a-z0-9-_]+\/)?[a-z0-9-_.]+)\s+v?(\d+\.\d+\.\d+(?:-[a-z0-9.]+)?)/gi;
   let bm: RegExpExecArray | null;
   while ((bm = bannerRe.exec(bundleCode)) !== null) {
@@ -123,7 +120,6 @@ export function inspectBundleAndSourceMap(
         endpointSet.add(em[0]);
       }
     } catch {
-      // skip invalid URL fragments
     }
   }
 
