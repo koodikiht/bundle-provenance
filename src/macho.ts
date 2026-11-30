@@ -2,7 +2,6 @@
 
 import type { Finding, FuseAuditResult, MachoEntitlementsAuditResult } from "./types.ts";
 
-// WHY(macho-cs-magic): Apple XNU CSMAGIC_EMBEDDED_ENTITLEMENTS big-endian header inside LC_CODE_SIGNATURE SuperBlob
 const CSMAGIC_EMBEDDED_ENTITLEMENTS = [0xfa, 0xde, 0x71, 0x71] as const;
 
 const TRACKED_ENTITLEMENTS = [

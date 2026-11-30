@@ -2,7 +2,6 @@
 
 import type { Finding, FuseAuditResult, FuseState, FuseStatus } from "./types.ts";
 
-// WHY(electron-fuses): binary sentinel defined by @electron/fuses v1 wire format for locating embedded fuse bits
 export const FUSE_SENTINEL = new Uint8Array([
   0x64, 0x4c, 0x37, 0x70, 0x4b, 0x47, 0x64, 0x6e,
   0x4e, 0x7a, 0x37, 0x39, 0x36, 0x50, 0x62, 0x62,
