@@ -64,7 +64,43 @@ function sarifLevel(sev: Severity): "error" | "warning" | "note" {
   return "note";
 }
 
+function normalizeSarifUri(raw: string): string {
+  const normalized = raw.replace(/\\/g, "/");
+  if (/^https?:\/\//i.test(normalized)) {
+    try {
+      const u = new URL(normalized);
+      const joined = `${u.host}${u.pathname}`.replace(/^\/+/, "");
+      return joined || u.host || "artifact";
+    } catch {
+      return normalized.replace(/^https?:\/\//i, "").replace(/^\/+/, "") || "artifact";
+    }
+  }
+  const cwdPrefix = `${process.cwd().replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+  const relative = normalized.startsWith(cwdPrefix)
+    ? normalized.slice(cwdPrefix.length)
+    : normalized.replace(/^\/+/, "");
+  return relative || "artifact";
+}
+
 export function formatSarif(report: AuditReport): string {
+  const rulesMap = new Map<
+    string,
+    {
+      id: string;
+      shortDescription: { text: string };
+      defaultConfiguration: { level: "error" | "warning" | "note" };
+    }
+  >();
+  for (const f of report.findings) {
+    if (!rulesMap.has(f.ruleId)) {
+      rulesMap.set(f.ruleId, {
+        id: f.ruleId,
+        shortDescription: { text: f.message },
+        defaultConfiguration: { level: sarifLevel(f.severity) },
+      });
+    }
+  }
+
   const sarif = {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -75,6 +111,7 @@ export function formatSarif(report: AuditReport): string {
             name: "bundle-provenance",
             version: "0.1.1",
             informationUri: "https://github.com/koodikiht/bundle-provenance",
+            rules: Array.from(rulesMap.values()),
           },
         },
         results: report.findings.map((f) => ({
@@ -84,7 +121,8 @@ export function formatSarif(report: AuditReport): string {
           locations: [
             {
               physicalLocation: {
-                artifactLocation: { uri: f.location ?? report.target },
+                artifactLocation: { uri: normalizeSarifUri(f.location ?? report.target) },
+                region: { startLine: 1 },
               },
             },
           ],

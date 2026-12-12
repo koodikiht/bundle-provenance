@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { inspectAsarBuffer } from "../src/asar.ts";
-import { scanAppBundleDirectory, scanArtifactBuffer } from "../src/cli.ts";
+import { scanAppBundleDirectory, scanArtifactBuffer, shouldFailForSeverity } from "../src/cli.ts";
 import { FUSE_SENTINEL, inspectElectronFuses } from "../src/fuses.ts";
 import { inspectMachoEntitlements } from "../src/macho.ts";
 import { formatCycloneDx, formatSarif } from "../src/reporters.ts";
@@ -250,6 +252,42 @@ describe("bundle-provenance v0.1.0 core verification", () => {
       expect(rep.packages.length).toBe(2);
       expect(rep.findings.map((f) => f.ruleId)).toContain("FUSE-001");
       expect(rep.findings.map((f) => f.ruleId)).toContain("ASAR-002");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("emits GitHub Code Scanning compliant SARIF rules, relative URIs, and severity gates", () => {
+    const bin = buildSyntheticBinaryWithFuses("10110001");
+    const rep = scanArtifactBuffer(bin, "/tmp/build/ElectronApp");
+    const sarif = JSON.parse(formatSarif(rep));
+
+    expect(sarif.runs[0].tool.driver.rules.length).toBeGreaterThan(0);
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri).toBe(
+      "tmp/build/ElectronApp",
+    );
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation.region).toEqual({ startLine: 1 });
+    expect(shouldFailForSeverity(rep.findings, "high")).toBe(true);
+    expect(shouldFailForSeverity(rep.findings, "none")).toBe(false);
+  });
+
+  test("writes formatted report via CLI --output and exits 2 on --fail-on breach", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bp-cli-"));
+    try {
+      const binPath = join(dir, "app.bin");
+      const outPath = join(dir, "nested/report.sarif");
+      writeFileSync(binPath, buildSyntheticBinaryWithFuses("10110001"));
+
+      const proc = spawnSync(
+        "bun",
+        ["run", "src/cli.ts", "scan", binPath, "--format", "sarif", "--output", outPath, "--fail-on", "high"],
+        { cwd: join(dirname(fileURLToPath(import.meta.url)), "..") },
+      );
+
+      expect(proc.status).toBe(2);
+      const sarif = JSON.parse(readFileSync(outPath, "utf8"));
+      expect(sarif.version).toBe("2.1.0");
+      expect(sarif.runs[0].tool.driver.rules.length).toBeGreaterThan(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

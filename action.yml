@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 Mark (malfunctionAI) / KoodiKiht
+# SPDX-License-Identifier: MIT
+
+name: "Bundle Provenance Audit"
+description: "Post-build Electron, Mach-O, ASAR, and SourceMap v3 supply-chain auditor emitting CycloneDX 1.6 and SARIF 2.1.0."
+author: "KoodiKiht OÜ"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Path to Electron .app/unpacked directory, app.asar, JS bundle, or native executable."
+    required: true
+  format:
+    description: "Report format: sarif, cyclonedx, json, or text."
+    required: false
+    default: "sarif"
+  map:
+    description: "Optional SourceMap v3 (.js.map) path for JS bundle lineage reconstruction."
+    required: false
+    default: ""
+  manifest:
+    description: "Optional package.json path to flag undeclared phantom dependencies."
+    required: false
+    default: ""
+  output:
+    description: "Path where the generated report file will be written."
+    required: false
+    default: "bundle-provenance.sarif"
+  fail-on:
+    description: "Minimum severity that fails the workflow step: critical, high, medium, low, or none."
+    required: false
+    default: "high"
+  upload-sarif:
+    description: "Upload SARIF report to GitHub Code Scanning (requires security-events: write permission and format: sarif)."
+    required: false
+    default: "false"
+  bun-version:
+    description: "Bun runtime version for oven-sh/setup-bun."
+    required: false
+    default: "latest"
+
+outputs:
+  report-path:
+    description: "Path to the written report file."
+    value: ${{ steps.scan.outputs.report-path }}
+  findings-count:
+    description: "Total number of findings reported (available for sarif and json formats)."
+    value: ${{ steps.scan.outputs.findings-count }}
+  high-count:
+    description: "Number of CRITICAL/HIGH findings (available for sarif and json formats)."
+    value: ${{ steps.scan.outputs.high-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Bun runtime
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Run bundle-provenance scan
+      id: scan
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_MAP: ${{ inputs.map }}
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        args=(scan "$INPUT_TARGET" --format "$INPUT_FORMAT" --output "$INPUT_OUTPUT" --fail-on "$INPUT_FAIL_ON")
+        if [ -n "$INPUT_MAP" ]; then
+          args+=(--map "$INPUT_MAP")
+        fi
+        if [ -n "$INPUT_MANIFEST" ]; then
+          args+=(--manifest "$INPUT_MANIFEST")
+        fi
+
+        set +e
+        bun run "${ACTION_PATH}/src/cli.ts" "${args[@]}"
+        scan_exit=$?
+        set -e
+
+        findings_count=0
+        high_count=0
+        if [ -f "$INPUT_OUTPUT" ]; then
+          if [ "$INPUT_FORMAT" = "sarif" ]; then
+            findings_count=$(jq -r '.runs[0].results | length' "$INPUT_OUTPUT")
+            high_count=$(jq -r '[.runs[0].results[] | select(.level == "error")] | length' "$INPUT_OUTPUT")
+          elif [ "$INPUT_FORMAT" = "json" ]; then
+            findings_count=$(jq -r '.findings | length' "$INPUT_OUTPUT")
+            high_count=$(jq -r '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")] | length' "$INPUT_OUTPUT")
+          fi
+        fi
+
+        {
+          echo "report-path=${INPUT_OUTPUT}"
+          echo "findings-count=${findings_count}"
+          echo "high-count=${high_count}"
+          echo "exit-code=${scan_exit}"
+        } >> "$GITHUB_OUTPUT"
+
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "### bundle-provenance"
+            echo ""
+            echo "| Target | Format | Findings | Critical/High | Gate (\`${INPUT_FAIL_ON}\`) |"
+            echo "| :--- | :--- | ---: | ---: | :--- |"
+            if [ "$scan_exit" -eq 0 ]; then
+              echo "| \`${INPUT_TARGET}\` | \`${INPUT_FORMAT}\` | ${findings_count} | ${high_count} | PASS |"
+            else
+              echo "| \`${INPUT_TARGET}\` | \`${INPUT_FORMAT}\` | ${findings_count} | ${high_count} | FAIL (exit ${scan_exit}) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif' && hashFiles(inputs.output) != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.output }}
+        category: "bundle-provenance"
+
+    - name: Enforce severity gate
+      if: always() && steps.scan.outputs.exit-code != '0'
+      shell: bash
+      env:
+        SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+      run: |
+        exit "${SCAN_EXIT_CODE:-1}"

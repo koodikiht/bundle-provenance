@@ -4,14 +4,16 @@
 import {
   closeSync,
   existsSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectAsarBuffer } from "./asar.ts";
 import { inspectElectronFuses } from "./fuses.ts";
@@ -201,11 +203,29 @@ export function scanArtifactBuffer(
   return report;
 }
 
+const SEVERITY_RANK: Record<string, number> = {
+  CRITICAL: 4,
+  HIGH: 3,
+  MEDIUM: 2,
+  LOW: 1,
+  INFO: 0,
+};
+
+export function shouldFailForSeverity(findings: Finding[], threshold: string): boolean {
+  const key = threshold.trim().toUpperCase();
+  if (!key || key === "NONE") return false;
+  const minRank = SEVERITY_RANK[key];
+  if (minRank === undefined) {
+    throw new Error(`Invalid --fail-on severity threshold: ${threshold}`);
+  }
+  return findings.some((f) => (SEVERITY_RANK[f.severity] ?? 0) >= minRank);
+}
+
 function printUsage(): void {
   console.log(`bundle-provenance v0.1.1 - Post-build client artifact and SBOM auditor
 
 Usage:
-  bundle-provenance scan <file> [--format text|json|cyclonedx|sarif] [--map <file.map>] [--manifest <package.json>] [--fail-on-high]
+  bundle-provenance scan <file> [--format text|json|cyclonedx|sarif] [--map <file.map>] [--manifest <package.json>] [--output <file>] [--fail-on critical|high|medium|low|none] [--fail-on-high]
   bundle-provenance --help
 `);
 }
@@ -231,7 +251,8 @@ if (isMain) {
   let format = "text";
   let mapPath: string | undefined;
   let manifestPath: string | undefined;
-  let failOnHigh = false;
+  let outputPath: string | undefined;
+  let failOn = "none";
 
   for (let i = 2; i < args.length; i++) {
     if (args[i] === "--format" && args[i + 1]) {
@@ -240,8 +261,12 @@ if (isMain) {
       mapPath = args[++i];
     } else if (args[i] === "--manifest" && args[i + 1]) {
       manifestPath = args[++i];
+    } else if ((args[i] === "--output" || args[i] === "-o") && args[i + 1]) {
+      outputPath = args[++i];
+    } else if (args[i] === "--fail-on" && args[i + 1]) {
+      failOn = args[++i];
     } else if (args[i] === "--fail-on-high") {
-      failOnHigh = true;
+      failOn = "high";
     }
   }
 
@@ -270,20 +295,25 @@ if (isMain) {
     throw process.exit(1);
   }
 
+  let serialized: string;
   if (format === "cyclonedx") {
-    console.log(formatCycloneDx(report));
+    serialized = formatCycloneDx(report);
   } else if (format === "sarif") {
-    console.log(formatSarif(report));
+    serialized = formatSarif(report);
   } else if (format === "json") {
-    console.log(JSON.stringify(report, null, 2));
+    serialized = JSON.stringify(report, null, 2);
   } else {
-    console.log(formatTextSummary(report));
+    serialized = formatTextSummary(report);
   }
 
-  if (
-    failOnHigh &&
-    report.findings.some((f) => f.severity === "CRITICAL" || f.severity === "HIGH")
-  ) {
+  if (outputPath) {
+    mkdirSync(dirname(outputPath), { recursive: true });
+    writeFileSync(outputPath, `${serialized}\n`, "utf8");
+  } else {
+    console.log(serialized);
+  }
+
+  if (shouldFailForSeverity(report.findings, failOn)) {
     process.exit(2);
   }
 }

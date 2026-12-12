@@ -8,6 +8,7 @@ declare interface ImportMeta {
 
 declare const process: {
   argv: string[];
+  cwd(): string;
   exit(code?: number): never;
 };
 
@@ -37,7 +38,15 @@ declare module "node:fs" {
   export function realpathSync(path: string): string;
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
   export function statSync(path: string): { isFile(): boolean; isDirectory(): boolean };
-  export function writeFileSync(path: string, data: Uint8Array | string): void;
+  export function writeFileSync(path: string, data: Uint8Array | string, encoding?: "utf8"): void;
+}
+
+declare module "node:child_process" {
+  export function spawnSync(
+    command: string,
+    args: string[],
+    options?: { cwd?: string },
+  ): { status: number | null };
 }
 
 declare module "node:os" {
@@ -45,10 +54,12 @@ declare module "node:os" {
 }
 
 declare module "node:path" {
+  export function dirname(path: string): string;
   export function join(...paths: string[]): string;
 }
 
 declare module "node:url" {
+  export function fileURLToPath(url: string): string;
   export function pathToFileURL(path: string): URL;
 }
 

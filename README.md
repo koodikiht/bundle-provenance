@@ -7,7 +7,7 @@
 
 Post-build supply-chain and binary hardening inspector for packaged client artifacts (`Electron`, `Mach-O`, `ASAR`, and `SourceMap v3` web bundles).
 
-Lockfile scanners see what was declared before compilation. Packaging hooks (`electron-builder`, `afterPack`, bundler plugins) strip binary hardening flags, ship unhashed `app.asar` archives, or pull undeclared packages into the final bundle. `bundle-provenance` parses the compiled output in memory without extracting untrusted archives to disk. It recovers `Package-URL` (`purl`) coordinates and writes `CycloneDX v1.6` or `SARIF v2.1.0` reports.
+Lockfile scanners see what was declared before compilation. Packaging hooks (`electron-builder`, `afterPack`, bundler plugins) often strip binary hardening flags or pull undeclared packages into the final bundle while shipping unhashed `app.asar` archives. `bundle-provenance` parses the compiled output in memory without extracting untrusted archives to disk, recovering `Package-URL` (`purl`) coordinates and writing `CycloneDX v1.6` or `SARIF v2.1.0` reports.
 
 ## Usage
 
@@ -39,7 +39,26 @@ bun test
 - `--format text`: terminal report with byte offsets and severity counts.
 - `--format json`: structured PURL inventory and findings for AboutCode `PurlDB` ingestion.
 - `--format cyclonedx`: `CycloneDX v1.6` JSON SBOM.
-- `--format sarif`: `SARIF v2.1.0` for GitHub Code Scanning and CI gates (`--fail-on-high`).
+- `--format sarif`: `SARIF v2.1.0` for GitHub Code Scanning and CI gates (`--fail-on critical|high|medium|low|none`, `--output <file>`).
+
+## GitHub Action
+
+Run `bundle-provenance` in GitHub Actions without installing external runtime packages:
+
+```yaml
+- name: Audit compiled client artifact
+  uses: koodikiht/bundle-provenance@v0.1.1
+  with:
+    target: dist/app.min.js
+    map: dist/app.min.js.map
+    manifest: package.json
+    format: sarif
+    output: bundle-provenance.sarif
+    fail-on: high
+    upload-sarif: "true"
+```
+
+Add `security-events: write` to the job permissions when `upload-sarif` is enabled.
 
 ## Bugs found in the wild
 

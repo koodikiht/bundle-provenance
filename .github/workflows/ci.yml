@@ -31,3 +31,19 @@ jobs:
             echo "Unexpected runtime dependencies found"
             exit 1
           fi
+      - name: Prepare synthetic bundle fixture
+        run: |
+          mkdir -p /tmp/bp-action-test
+          printf 'console.log("ok");\n' > /tmp/bp-action-test/app.js
+      - name: Smoke-test composite GitHub Action
+        id: action-smoke
+        uses: ./
+        with:
+          target: /tmp/bp-action-test/app.js
+          format: sarif
+          output: /tmp/bp-action-test/report.sarif
+          fail-on: none
+      - name: Validate Action SARIF output
+        run: |
+          test -f /tmp/bp-action-test/report.sarif
+          jq -e '.version == "2.1.0" and (.runs[0].tool.driver.name == "bundle-provenance")' /tmp/bp-action-test/report.sarif >/dev/null
