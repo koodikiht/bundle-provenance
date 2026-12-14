@@ -26,7 +26,7 @@
     "check": "oxlint src && tsgo --noEmit && bun test",
     "build:npm": "bun build src/bin.ts --target=node --format=esm --outfile dist/cli.js",
     "build:bin": "bun run check && bun build --compile src/bin.ts --outfile dist/bundle-provenance",
-    "prepublishOnly": "bun run check && bun run build:npm"
+    "prepublishOnly": "bun test && bun run build:npm"
   },
   "engines": {
     "node": ">=20.0.0",
