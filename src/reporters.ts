@@ -1,7 +1,106 @@
 // SPDX-License-Identifier: MIT
 
 import { randomUUID } from "node:crypto";
-import type { AuditReport, Severity } from "./types.ts";
+import { basename } from "node:path";
+import type { AuditReport, BatchAuditReport, Finding, Severity } from "./types.ts";
+import { VERSION } from "./version.ts";
+
+const STATIC_RULE_DESCRIPTIONS: Record<string, string> = {
+  "FUSE-000": "Truncated or malformed Electron Fuse v1 wire block.",
+  "FUSE-001": "Electron RunAsNode fuse is enabled (ELECTRON_RUN_AS_NODE=1 execution allowed).",
+  "FUSE-002": "Electron EnableNodeCliInspectArguments fuse is enabled (--inspect allowed).",
+  "FUSE-003": "Electron EnableNodeOptionsEnvironmentVariable fuse is enabled (NODE_OPTIONS preload allowed).",
+  "FUSE-004": "Electron EnableCookieEncryption fuse is disabled (unencrypted cookie store).",
+  "FUSE-005": "Electron EnableEmbeddedAsarIntegrityValidation fuse is disabled (app.asar tampering unchecked).",
+  "FUSE-006": "Electron OnlyLoadAppFromAsar fuse is disabled (unpacked resources/app can shadow app.asar).",
+  "FUSE-007": "Universal binary Electron fuse vectors diverge across architecture slices.",
+  "MACHO-001": "Mach-O Hardened Runtime allows both DYLD environment injection and unsigned library loading.",
+  "MACHO-002": "Mach-O entitlement com.apple.security.cs.allow-dyld-environment-variables is enabled.",
+  "MACHO-003": "Mach-O entitlement com.apple.security.cs.disable-library-validation is enabled with TCC privileges.",
+  "MACHO-004": "Mach-O debugger or get-task-allow entitlement is enabled in release binary.",
+  "MACHO-005": "Electron Node execution/preload fuse is enabled alongside macOS TCC entitlements.",
+  "ASAR-000": "ASAR archive header could not be parsed (encrypted or non-standard archive).",
+  "ASAR-001": "Path traversal segment detected inside ASAR archive header tree.",
+  "ASAR-002": "ASAR archive lacks complete per-file SHA-256 block integrity metadata.",
+  "ASAR-003": "Embedded native binary addons detected inside ASAR archive (inventory).",
+  "BUNDLE-001": "Undeclared phantom package recovered from compiled bundle or SourceMap.",
+};
+
+export function isBatchReport(report: AuditReport | BatchAuditReport): report is BatchAuditReport {
+  return "apps" in report && Array.isArray(report.apps);
+}
+
+function displayTargetLabel(report: AuditReport): string {
+  if (report.app?.name) return report.app.name;
+  const base = basename(report.target.replace(/[\\/]+$/, ""));
+  return base || report.target;
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, " ")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function fuseStateCell(report: AuditReport, fuseName: string): string {
+  const f = report.fuses?.fuses.find((x) => x.name === fuseName);
+  if (!f) return "-";
+  if (f.state === "enabled") return "ON";
+  if (f.state === "disabled") return "OFF";
+  return f.state.toUpperCase();
+}
+
+function asarIntegrityCell(report: AuditReport): string {
+  const fuse = fuseStateCell(report, "EnableEmbeddedAsarIntegrityValidation");
+  if (!report.asar) return fuse;
+  const hdr = report.asar.hasIntegrityBlocks ? "hdr:YES" : "hdr:NO";
+  return `${fuse} (${hdr})`;
+}
+
+function collectAppTccKeys(report: AuditReport): string[] {
+  const keys = new Set<string>();
+  for (const k of report.macho?.tccEntitlements ?? []) {
+    keys.add(k.replace(/^com\.apple\.security\.(device|automation|personal-information)\./, ""));
+  }
+  for (const h of report.machoHelpers ?? []) {
+    for (const k of h.tccEntitlements) {
+      keys.add(k.replace(/^com\.apple\.security\.(device|automation|personal-information)\./, ""));
+    }
+  }
+  return Array.from(keys).toSorted();
+}
+
+function countRiskFindings(findings: Finding[]): {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  riskTotal: number;
+} {
+  let critical = 0;
+  let high = 0;
+  let medium = 0;
+  let low = 0;
+  for (const f of findings) {
+    if (f.severity === "CRITICAL") critical++;
+    else if (f.severity === "HIGH") high++;
+    else if (f.severity === "MEDIUM") medium++;
+    else low++;
+  }
+  return { critical, high, medium, low, riskTotal: critical + high + medium };
+}
+
+function formatRiskCell(findings: Finding[]): string {
+  const c = countRiskFindings(findings);
+  if (c.riskTotal === 0) return "0";
+  const parts: string[] = [];
+  if (c.critical > 0) parts.push(`${c.critical}C`);
+  if (c.high > 0) parts.push(`${c.high}H`);
+  if (c.medium > 0) parts.push(`${c.medium}M`);
+  return `${c.riskTotal} (${parts.join("/")})`;
+}
 
 export function formatCycloneDx(report: AuditReport): string {
   const components = report.packages.map((pkg) => {
@@ -42,14 +141,15 @@ export function formatCycloneDx(report: AuditReport): string {
           {
             type: "application",
             name: "bundle-provenance",
-            version: "0.1.1",
+            version: VERSION,
             supplier: { name: "KoodiKiht" },
           },
         ],
       },
       component: {
         type: "application",
-        name: report.target,
+        name: displayTargetLabel(report),
+        ...(report.app?.version ? { version: report.app.version } : {}),
       },
     },
     components,
@@ -76,13 +176,14 @@ function normalizeSarifUri(raw: string): string {
     }
   }
   const cwdPrefix = `${process.cwd().replace(/\\/g, "/").replace(/\/+$/, "")}/`;
-  const relative = normalized.startsWith(cwdPrefix)
+  let relative = normalized.startsWith(cwdPrefix)
     ? normalized.slice(cwdPrefix.length)
-    : normalized.replace(/^\/+/, "");
+    : normalized;
+  relative = relative.replace(/^[a-zA-Z]:\/+/, "").replace(/^\/+/, "");
   return relative || "artifact";
 }
 
-export function formatSarif(report: AuditReport): string {
+export function formatSarif(report: AuditReport | BatchAuditReport): string {
   const rulesMap = new Map<
     string,
     {
@@ -95,7 +196,7 @@ export function formatSarif(report: AuditReport): string {
     if (!rulesMap.has(f.ruleId)) {
       rulesMap.set(f.ruleId, {
         id: f.ruleId,
-        shortDescription: { text: f.message },
+        shortDescription: { text: STATIC_RULE_DESCRIPTIONS[f.ruleId] ?? f.message },
         defaultConfiguration: { level: sarifLevel(f.severity) },
       });
     }
@@ -109,7 +210,7 @@ export function formatSarif(report: AuditReport): string {
         tool: {
           driver: {
             name: "bundle-provenance",
-            version: "0.1.1",
+            version: VERSION,
             informationUri: "https://github.com/koodikiht/bundle-provenance",
             rules: Array.from(rulesMap.values()),
           },
@@ -135,9 +236,138 @@ export function formatSarif(report: AuditReport): string {
   return JSON.stringify(sarif, null, 2);
 }
 
+function buildAppRow(report: AuditReport): string[] {
+  const name = displayTargetLabel(report);
+  const version = report.app?.version ?? "-";
+  const runAsNode = fuseStateCell(report, "RunAsNode");
+  const nodeOpts = fuseStateCell(report, "EnableNodeOptionsEnvironmentVariable");
+  const asarInt = asarIntegrityCell(report);
+  const onlyAsar = fuseStateCell(report, "OnlyLoadAppFromAsar");
+  const cookieEnc = fuseStateCell(report, "EnableCookieEncryption");
+  const sandbox = report.macho?.found ? (report.macho.sandboxed ? "YES" : "NO") : "-";
+  const tccKeys = collectAppTccKeys(report);
+  const tcc = tccKeys.length > 0 ? tccKeys.join(", ") : "-";
+  const risk = formatRiskCell(report.findings);
+  return [name, version, runAsNode, nodeOpts, asarInt, onlyAsar, cookieEnc, sandbox, tcc, risk];
+}
+
+function collectLabeledRiskFindings(
+  report: AuditReport | BatchAuditReport,
+): Array<{ appName?: string; finding: Finding }> {
+  if (!isBatchReport(report)) {
+    return report.findings
+      .filter((f) => f.severity !== "LOW")
+      .map((finding) => ({ finding }));
+  }
+  const out: Array<{ appName?: string; finding: Finding }> = [];
+  for (const app of report.apps) {
+    const appName = displayTargetLabel(app);
+    for (const finding of app.findings) {
+      if (finding.severity !== "LOW") {
+        out.push({ appName, finding });
+      }
+    }
+  }
+  return out;
+}
+
+export function formatMarkdown(report: AuditReport | BatchAuditReport): string {
+  const apps = isBatchReport(report) ? report.apps : [report];
+  const headers = [
+    "App",
+    "Version",
+    "RunAsNode",
+    "NODE_OPTIONS",
+    "ASAR Integrity",
+    "OnlyAsar",
+    "CookieEnc",
+    "Sandbox",
+    "TCC",
+    "Risk Findings",
+  ];
+  const lines: string[] = [];
+  lines.push(`| ${headers.join(" | ")} |`);
+  lines.push(`| ${headers.map(() => "---").join(" | ")} |`);
+
+  for (const app of apps) {
+    const row = buildAppRow(app).map(escapeMarkdownCell);
+    lines.push(`| ${row.join(" | ")} |`);
+  }
+
+  const riskEntries = collectLabeledRiskFindings(report);
+  if (riskEntries.length > 0) {
+    lines.push("");
+    lines.push("### Findings");
+    for (const { appName, finding: f } of riskEntries) {
+      const bin = f.location ? basename(f.location) : "";
+      const locParts = [appName, bin].filter(Boolean);
+      const loc = locParts.length > 0 ? ` (${escapeMarkdownCell(locParts.join(" / "))})` : "";
+      lines.push(`- \`[${f.severity}] ${f.ruleId}\`${loc}: ${escapeMarkdownCell(f.message)}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function formatAlignedTable(headers: string[], rows: string[][]): string[] {
+  const widths = headers.map((h, i) =>
+    Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
+  );
+  const fmtRow = (cols: string[]) => cols.map((c, i) => c.padEnd(widths[i])).join("  ");
+  return [
+    fmtRow(headers),
+    widths.map((w) => "-".repeat(w)).join("  "),
+    ...rows.map(fmtRow),
+  ];
+}
+
+export function formatBatchTextSummary(report: BatchAuditReport): string {
+  const lines: string[] = [];
+  lines.push(`=== bundle-provenance v${VERSION} | multi-app scan: ${report.target} ===`);
+  lines.push("");
+
+  const headers = [
+    "App",
+    "Version",
+    "RunAsNode",
+    "NODE_OPTIONS",
+    "ASAR Integrity",
+    "OnlyAsar",
+    "CookieEnc",
+    "Sandbox",
+    "TCC",
+    "Risk",
+  ];
+  const rows = report.apps.map(buildAppRow);
+  lines.push(...formatAlignedTable(headers, rows));
+  lines.push("");
+
+  const s = report.summary;
+  lines.push(
+    `Scanned: ${s.scannedApps} Electron app(s) | Skipped: ${s.skippedEntries} | Risk findings: ${s.critical} critical, ${s.high} high, ${s.medium} medium (${s.low} low inventory)`,
+  );
+
+  const riskEntries = collectLabeledRiskFindings(report);
+  if (riskEntries.length > 0) {
+    lines.push("");
+    lines.push("[FINDINGS]");
+    for (const { appName, finding: f } of riskEntries) {
+      const bin = f.location ? basename(f.location) : "";
+      const locParts = [appName, bin].filter(Boolean);
+      const loc = locParts.length > 0 ? ` [${locParts.join(" / ")}]` : "";
+      lines.push(`  - [${f.severity}] ${f.ruleId}${loc}: ${f.message}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 export function formatTextSummary(report: AuditReport): string {
   const lines: string[] = [];
-  lines.push(`=== bundle-provenance v0.1.1 | target: ${report.target} ===`);
+  const label = report.app?.version
+    ? `${displayTargetLabel(report)} v${report.app.version}`
+    : displayTargetLabel(report);
+  lines.push(`=== bundle-provenance v${VERSION} | target: ${label} ===`);
 
   if (report.fuses?.found) {
     lines.push(
@@ -150,10 +380,22 @@ export function formatTextSummary(report: AuditReport): string {
 
   if (report.macho?.found) {
     lines.push(
-      `[MACHO] Embedded Entitlements @ ${report.macho.blobOffsetHex} (${report.macho.enabledEntitlements.length} enabled, ${report.macho.tccEntitlements.length} TCC)`,
+      `[MACHO] Embedded Entitlements @ ${report.macho.blobOffsetHex} (Sandbox: ${report.macho.sandboxed ? "YES" : "NO"}, ${report.macho.enabledEntitlements.length} enabled, ${report.macho.tccEntitlements.length} TCC)`,
     );
     for (const ent of report.macho.enabledEntitlements) {
       lines.push(`  - ${ent}`);
+    }
+  }
+
+  if (report.machoHelpers && report.machoHelpers.length > 0) {
+    const withFindings = report.machoHelpers.filter((h) => h.findings.length > 0);
+    lines.push(
+      `[HELPERS] Scanned ${report.machoHelpers.length} helper executable(s) (${withFindings.length} with findings)`,
+    );
+    for (const h of withFindings) {
+      lines.push(
+        `  - ${basename(h.binaryPath ?? "Helper")}: ${h.findings.map((f) => `${f.ruleId}(${f.severity})`).join(", ")}`,
+      );
     }
   }
 
@@ -176,7 +418,10 @@ export function formatTextSummary(report: AuditReport): string {
     }
   }
 
-  lines.push(`[AUDIT] Security and provenance findings: ${report.findings.length}`);
+  const c = countRiskFindings(report.findings);
+  lines.push(
+    `[AUDIT] Findings: ${c.riskTotal} risk (${c.critical} critical, ${c.high} high, ${c.medium} medium) + ${c.low} low inventory`,
+  );
   for (const finding of report.findings) {
     lines.push(`  - [${finding.severity}] ${finding.ruleId}: ${finding.message}`);
   }

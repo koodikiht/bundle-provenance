@@ -22,6 +22,8 @@ declare module "node:crypto" {
 declare module "node:fs" {
   export function closeSync(fd: number): void;
   export function existsSync(path: string): boolean;
+  export function fstatSync(fd: number): { size: number };
+  export function lstatSync(path: string): { isDirectory(): boolean; isSymbolicLink(): boolean };
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function mkdtempSync(prefix: string): string;
   export function openSync(path: string, flags: string): number;
@@ -54,6 +56,7 @@ declare module "node:os" {
 }
 
 declare module "node:path" {
+  export function basename(path: string): string;
   export function dirname(path: string): string;
   export function join(...paths: string[]): string;
 }

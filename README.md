@@ -5,49 +5,70 @@
 
 [![CI](https://github.com/koodikiht/bundle-provenance/actions/workflows/ci.yml/badge.svg)](https://github.com/koodikiht/bundle-provenance/actions/workflows/ci.yml) [![SLSA Build Level 3](https://img.shields.io/badge/SLSA-Build%20Level%203-brightgreen)](https://github.com/koodikiht/bundle-provenance/attestations) [![REUSE status](https://api.reuse.software/badge/github.com/koodikiht/bundle-provenance)](https://api.reuse.software/info/github.com/koodikiht/bundle-provenance) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Post-build supply-chain and binary hardening inspector for packaged client artifacts (`Electron`, `Mach-O`, `ASAR`, and `SourceMap v3` web bundles).
+Post-build hardening and supply-chain inspector for compiled client artifacts (`Electron`, `Mach-O`, `ASAR`, and `SourceMap v3` JS bundles).
 
-Lockfile scanners see what was declared before compilation. Packaging hooks (`electron-builder`, `afterPack`, bundler plugins) often strip binary hardening flags or pull undeclared packages into the final bundle while shipping unhashed `app.asar` archives. `bundle-provenance` parses the compiled output in memory without extracting untrusted archives to disk, recovering `Package-URL` (`purl`) coordinates and writing `CycloneDX v1.6` or `SARIF v2.1.0` reports.
+Lockfile scanners only see what you declared before compilation. Packaging hooks (`electron-builder`, `afterPack`, bundler plugins) can leave binary fuses open or pull undeclared packages into the final build. `bundle-provenance` reads the compiled output via bounded file-descriptor slices without unpacking untrusted archives to disk, recovers `Package-URL` (`purl`) coordinates, and writes `text`, `markdown`, `json`, `CycloneDX v1.6`, or `SARIF v2.1.0` reports.
 
-## Usage
+## Install and run
 
-Requires `bun >= 1.1` (or `node >= 22.6` with `--experimental-strip-types`). No runtime npm dependencies.
+Requires Node >= 20 or Bun >= 1.1, with no runtime npm dependencies. Standalone binaries with SLSA Build Level 3 attestations are attached to each GitHub Release.
 
 ```bash
-# Scan an Electron executable
-bun run src/cli.ts scan /Applications/App.app/Contents/MacOS/App --fail-on-high
+# Scan every installed Electron app in /Applications on macOS
+npx bundle-provenance scan /Applications
+
+# Export a Markdown summary table for an issue or audit note
+npx bundle-provenance scan /Applications --format markdown
+
+# Scan a single app bundle or unpacked Linux/Windows Electron directory
+npx bundle-provenance scan /Applications/Signal.app --fail-on high
 
 # Dump a CycloneDX 1.6 SBOM from app.asar without unpacking to disk
-bun run src/cli.ts scan /Applications/App.app/Contents/Resources/app.asar --format cyclonedx > sbom.cdx.json
+npx bundle-provenance scan /Applications/Signal.app/Contents/Resources/app.asar --format cyclonedx > sbom.cdx.json
 
 # Diff a minified JS bundle against package.json
-bun run src/cli.ts scan dist/app.min.js --map dist/app.min.js.map --manifest package.json --format sarif
-
-# Run unit tests
-bun test
+npx bundle-provenance scan dist/app.min.js --map dist/app.min.js.map --manifest package.json --format sarif
 ```
+
+From a source checkout:
+
+```bash
+bun run src/bin.ts scan /Applications
+bun run check
+```
+
+Sample output from a local macOS machine (`bundle-provenance scan /Applications --format markdown`):
+
+| App | Version | RunAsNode | NODE_OPTIONS | ASAR Integrity | OnlyAsar | CookieEnc | Sandbox | TCC | Risk Findings |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Bitwarden | 2026.11.0 | OFF | OFF | ON (hdr:YES) | ON | ON | YES | - | 0 |
+| Signal | 8.38.0 | OFF | OFF | ON (hdr:YES) | ON | ON | NO | audio-input, camera, microphone, photos-library | 0 |
+| VSCodium | 1.143.17232 | ON | ON | OFF (hdr:NO) | OFF | OFF | NO | apple-events, audio-input, camera | 8 (2C/3H/3M) |
+
+Note on IDEs: editors such as VS Code or VSCodium keep `RunAsNode` enabled for their extension host and CLI. `bundle-provenance` reports raw binary posture without vendor allowlists.
 
 ## Checks
 
-- `FUSE-001..006` (`src/fuses.ts`): locates the 32-byte Electron Fuse v1 sentinel (`dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX`) in raw ELF/Mach-O/PE binaries, decodes the 8-byte fuse vector (`RunAsNode`, `EnableCookieEncryption`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments`, `EnableEmbeddedAsarIntegrityValidation`, `OnlyLoadAppFromAsar`), and prints exact hex offsets.
-- `MACHO-001..005` (`src/macho.ts`): parses embedded `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xfade7171`) XML plist blobs. Cross-checks `cs.allow-dyld-environment-variables`, `cs.disable-library-validation`, `cs.debugger`, and `get-task-allow` against macOS TCC grants and fuse states.
-- `ASAR-001..003` (`src/asar.ts`): reads the 16-byte little-endian `UInt32` Chromium Pickle header in memory. Flags `..` path traversal entries, checks 4MB block integrity hashes, hashes nested `node_modules/**/package.json` manifests into `pkg:npm/...` PURLs, and lists native `.node` / `.dylib` / `.so` / `.dll` addons.
-- `BUNDLE-001` (`src/sourcemap.ts`): reconstructs package versions from `SourceMap v3` `sources` paths (including `.pnpm` virtual stores) and `@license` banners. Flags phantom packages missing from `--manifest` and extracts hardcoded `https://` and `wss://` endpoints.
+- `FUSE-001..007` (`src/fuses.ts`): locates the 32-byte Electron Fuse v1 sentinel (`dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX`) across ELF, Mach-O, and PE binaries via chunked reads, decodes the fuse vector (`RunAsNode`, `EnableCookieEncryption`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments`, `EnableEmbeddedAsarIntegrityValidation`, `OnlyLoadAppFromAsar`), skips `FUSE-005` on Linux ELF where Electron does not enforce ASAR integrity, and flags architecture-slice drift in universal binaries (`FUSE-007`).
+- `MACHO-001..005` (`src/macho.ts`): parses embedded `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xfade7171`) XML plist blobs in `CFBundleExecutable` and `Contents/Frameworks/*Helper*.app` binaries. Tracks `app-sandbox`, `cs.allow-dyld-environment-variables`, `cs.disable-library-validation`, `cs.debugger`, and `get-task-allow` alongside macOS TCC grants and Electron fuse states.
+- `ASAR-000..003` (`src/asar.ts`): reads the 16-byte little-endian `UInt32` Chromium Pickle header and nested `package.json` slices directly from offsets. Flags unparseable headers (`ASAR-000`), `..` path traversal entries (`ASAR-001`), missing block integrity hashes (`ASAR-002`), and native `.node` / `.dylib` / `.so` / `.dll` addons (`ASAR-003` inventory).
+- `BUNDLE-001` (`src/sourcemap.ts`): reconstructs package versions from `SourceMap v3` `sources` paths (including `.pnpm` stores) and `@license` banners. Flags undeclared packages missing from `--manifest` and extracts hardcoded `https://` and `wss://` endpoints.
 
 ## Output formats
 
-- `--format text`: terminal report with byte offsets and severity counts.
-- `--format json`: structured PURL inventory and findings for AboutCode `PurlDB` ingestion.
-- `--format cyclonedx`: `CycloneDX v1.6` JSON SBOM.
-- `--format sarif`: `SARIF v2.1.0` for GitHub Code Scanning and CI gates (`--fail-on critical|high|medium|low|none`, `--output <file>`).
+- `--format text`: aligned terminal table for multi-app scans, or detailed report for single targets.
+- `--format markdown`: GFM summary table plus findings list, safe to paste into GitHub issues.
+- `--format json`: raw PURL inventory plus app metadata and findings.
+- `--format cyclonedx`: `CycloneDX v1.6` JSON SBOM (single-application targets only).
+- `--format sarif`: `SARIF v2.1.0` for GitHub Code Scanning (`--fail-on critical|high|medium|low|none`, `--output <file>`).
 
 ## GitHub Action
 
-Run `bundle-provenance` in GitHub Actions without installing external runtime packages:
+Run `bundle-provenance` in GitHub Actions with no external runtime packages.
 
 ```yaml
 - name: Audit compiled client artifact
-  uses: koodikiht/bundle-provenance@v0.1.1
+  uses: koodikiht/bundle-provenance@v0.2.0
   with:
     target: dist/app.min.js
     map: dist/app.min.js.map
@@ -64,9 +85,9 @@ Add `security-events: write` to the job permissions when `upload-sarif` is enabl
 
 | Target | Finding | Issue / PR |
 | :--- | :--- | :--- |
-| DeltaChat Desktop (`v2.65.0` arm64) | `FUSE-004` / `FUSE-005` (`ASAR-002`): `afterPackHook.mjs` disables `runAsNode` and `enableNodeCliInspectArguments`, but leaves `EnableEmbeddedAsarIntegrityValidation` (`0x30`) and `OnlyLoadAppFromAsar` (`0x30`) off at Mach-O offset `0x0934fd38`. | [`#6914`](https://github.com/deltachat/deltachat-desktop/issues/6914) / [`PR #6917`](https://github.com/deltachat/deltachat-desktop/pull/6917) (merged) |
-| Ferdium Desktop (`v7.2.3` arm64) | `FUSE-001..003`: `electron-builder.yml` enables ASAR integrity validation while leaving `RunAsNode` (`0x31`), `EnableNodeOptionsEnvironmentVariable` (`0x31`), and `EnableNodeCliInspectArguments` (`0x31`) enabled in `Ferdium.app`. | [`#2607`](https://github.com/ferdium/ferdium-app/issues/2607) / [`PR #2608`](https://github.com/ferdium/ferdium-app/pull/2608) |
+| DeltaChat Desktop (`v2.65.0` arm64) | `FUSE-005` / `FUSE-006` (`ASAR-002`): `afterPackHook.mjs` disables `runAsNode` and `enableNodeCliInspectArguments`, but leaves `EnableEmbeddedAsarIntegrityValidation` (`0x30`) and `OnlyLoadAppFromAsar` (`0x30`) off at Mach-O offset `0x0934fd38`. | [`#6914`](https://github.com/deltachat/deltachat-desktop/issues/6914) / [`PR #6917`](https://github.com/deltachat/deltachat-desktop/pull/6917) (merged) |
+| Ferdium Desktop (`v7.2.3` arm64) | `FUSE-001..003`: `electron-builder.yml` enables ASAR integrity validation while leaving `RunAsNode` (`0x31`) along with `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` (`0x31`) enabled in `Ferdium.app`. | [`#2607`](https://github.com/ferdium/ferdium-app/issues/2607) / [`PR #2608`](https://github.com/ferdium/ferdium-app/pull/2608) |
 
 ## License
 
-MIT © 2026 Mark ([@malfunctionAI](https://github.com/malfunctionAI)) / [KoodiKiht](https://koodikiht.dev). Compliant with [FSFE REUSE 3.2](https://reuse.software/).
+MIT © 2026 Mark ([@malfunctionAI](https://github.com/malfunctionAI)) / [KoodiKiht](https://koodikiht.dev). Compliant with [FSFE REUSE 3.3](https://reuse.software/).

@@ -58,19 +58,51 @@ export interface SourceMapAuditResult {
 export interface MachoEntitlementsAuditResult {
   found: boolean;
   blobOffsetHex: string | null;
+  sandboxed: boolean;
   enabledEntitlements: string[];
   tccEntitlements: string[];
   findings: Finding[];
+  binaryPath?: string;
+}
+
+export interface AppMetadata {
+  name: string;
+  version: string | null;
+  bundleId: string | null;
+  executable: string | null;
 }
 
 export interface AuditReport {
   target: string;
   timestamp: string;
+  app?: AppMetadata;
   fuses?: FuseAuditResult;
   macho?: MachoEntitlementsAuditResult;
+  machoHelpers?: MachoEntitlementsAuditResult[];
   asar?: AsarAuditResult;
   bundle?: SourceMapAuditResult;
   packages: DiscoveredPackage[];
   endpoints: string[];
   findings: Finding[];
+}
+
+export interface SkippedTarget {
+  path: string;
+  reason: string;
+}
+
+export interface BatchAuditReport {
+  target: string;
+  timestamp: string;
+  apps: AuditReport[];
+  skipped: SkippedTarget[];
+  findings: Finding[];
+  summary: {
+    scannedApps: number;
+    skippedEntries: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
 }

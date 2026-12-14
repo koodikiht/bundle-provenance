@@ -14,7 +14,7 @@ inputs:
     description: "Path to Electron .app/unpacked directory, app.asar, JS bundle, or native executable."
     required: true
   format:
-    description: "Report format: sarif, cyclonedx, json, or text."
+    description: "Report format: sarif, cyclonedx, json, markdown, or text."
     required: false
     default: "sarif"
   map:
@@ -83,7 +83,7 @@ runs:
         fi
 
         set +e
-        bun run "${ACTION_PATH}/src/cli.ts" "${args[@]}"
+        bun run "${ACTION_PATH}/src/bin.ts" "${args[@]}"
         scan_exit=$?
         set -e
 

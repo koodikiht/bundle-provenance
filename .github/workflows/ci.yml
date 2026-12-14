@@ -19,11 +19,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.2.15
       - name: Run test suite
         run: bun test
+      - name: Build npm bundle and verify Node shebang
+        run: |
+          bun run build:npm
+          test "$(head -n 1 dist/cli.js)" = "#!/usr/bin/env node"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Smoke-test npm bundle on real Node.js
+        run: |
+          node dist/cli.js --version
+          node dist/cli.js --help >/dev/null
       - name: Compile standalone binary
-        run: bun build --compile src/cli.ts --outfile /tmp/bundle-provenance
+        run: bun build --compile src/bin.ts --outfile /tmp/bundle-provenance
       - name: Verify empty runtime dependency list
         run: |
           deps=$(jq -r '.dependencies // empty' package.json)

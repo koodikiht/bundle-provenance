@@ -1,7 +1,7 @@
 {
   "name": "bundle-provenance",
-  "version": "0.1.1",
-  "description": "Post-build binary and client bundle supply-chain auditor (Electron Fuses, ASAR Pickle, SourceMap v3, PurlDB and CycloneDX v1.6)",
+  "version": "0.2.0",
+  "description": "Post-build binary and client bundle supply-chain auditor (Electron Fuses, Mach-O entitlements, ASAR Pickle, SourceMap v3, CycloneDX v1.6, SARIF v2.1.0)",
   "license": "MIT",
   "author": "Mark (malfunctionAI) <contact@koodikiht.dev>",
   "homepage": "https://github.com/koodikiht/bundle-provenance",
@@ -10,17 +10,26 @@
     "url": "https://github.com/koodikiht/bundle-provenance.git"
   },
   "type": "module",
+  "files": [
+    "dist/",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "LICENSES/"
+  ],
   "bin": {
-    "bundle-provenance": "./src/cli.ts"
+    "bundle-provenance": "./dist/cli.js"
   },
   "scripts": {
-    "start": "bun run src/cli.ts",
+    "start": "bun run src/bin.ts",
     "test": "bun test",
     "check": "oxlint src && tsgo --noEmit && bun test",
-    "build:bin": "bun run check && bun build --compile src/cli.ts --outfile dist/bundle-provenance"
+    "build:npm": "bun build src/bin.ts --target=node --format=esm --outfile dist/cli.js",
+    "build:bin": "bun run check && bun build --compile src/bin.ts --outfile dist/bundle-provenance",
+    "prepublishOnly": "bun run check && bun run build:npm"
   },
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=20.0.0",
     "bun": ">=1.1.0"
   },
   "keywords": [

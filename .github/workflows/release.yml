@@ -22,16 +22,16 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.2.15
       - name: Run test suite
         run: bun test
       - name: Compile standalone binaries
         run: |
           mkdir -p dist
-          bun build --compile --target=bun-linux-x64 src/cli.ts --outfile dist/bundle-provenance-linux-x64
-          bun build --compile --target=bun-linux-arm64 src/cli.ts --outfile dist/bundle-provenance-linux-arm64
-          bun build --compile --target=bun-darwin-arm64 src/cli.ts --outfile dist/bundle-provenance-darwin-arm64
-          bun build --compile --target=bun-darwin-x64 src/cli.ts --outfile dist/bundle-provenance-darwin-x64
+          bun build --compile --target=bun-linux-x64 src/bin.ts --outfile dist/bundle-provenance-linux-x64
+          bun build --compile --target=bun-linux-arm64 src/bin.ts --outfile dist/bundle-provenance-linux-arm64
+          bun build --compile --target=bun-darwin-arm64 src/bin.ts --outfile dist/bundle-provenance-darwin-arm64
+          bun build --compile --target=bun-darwin-x64 src/bin.ts --outfile dist/bundle-provenance-darwin-x64
           cd dist && sha256sum bundle-provenance-* > SHA256SUMS
       - name: Generate SLSA Build Level 3 provenance attestation
         uses: actions/attest-build-provenance@v1

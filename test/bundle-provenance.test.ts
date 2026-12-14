@@ -6,12 +6,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
-import { inspectAsarBuffer } from "../src/asar.ts";
-import { scanAppBundleDirectory, scanArtifactBuffer, shouldFailForSeverity } from "../src/cli.ts";
-import { FUSE_SENTINEL, inspectElectronFuses } from "../src/fuses.ts";
+import { inspectAsarBuffer, inspectAsarFile } from "../src/asar.ts";
+import {
+  runCli,
+  scanAppBundleDirectory,
+  scanApplicationsDirectory,
+  scanArtifactBuffer,
+  shouldFailForSeverity,
+} from "../src/cli.ts";
+import { FUSE_SENTINEL, inspectElectronFuses, inspectElectronFusesFile } from "../src/fuses.ts";
 import { inspectMachoEntitlements } from "../src/macho.ts";
-import { formatCycloneDx, formatSarif } from "../src/reporters.ts";
+import { formatCycloneDx, formatMarkdown, formatSarif } from "../src/reporters.ts";
 import { inspectBundleAndSourceMap } from "../src/sourcemap.ts";
+import { VERSION } from "../src/version.ts";
 
 function buildSyntheticBinaryWithFuses(states: string): Uint8Array {
   const prefix = new Uint8Array(64);
@@ -280,7 +287,7 @@ describe("bundle-provenance v0.1.0 core verification", () => {
 
       const proc = spawnSync(
         "bun",
-        ["run", "src/cli.ts", "scan", binPath, "--format", "sarif", "--output", outPath, "--fail-on", "high"],
+        ["run", "src/bin.ts", "scan", binPath, "--format", "sarif", "--output", outPath, "--fail-on", "high"],
         { cwd: join(dirname(fileURLToPath(import.meta.url)), "..") },
       );
 
@@ -291,5 +298,149 @@ describe("bundle-provenance v0.1.0 core verification", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("keeps VERSION constant in sync with package.json", () => {
+    const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "../package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string };
+    expect(VERSION).toBe(pkg.version);
+  });
+
+  test("scans fuses and ASAR via file descriptors and skips FUSE-005 on ELF binaries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bp-fd-"));
+    try {
+      const elf = buildSyntheticBinaryWithFuses("01100110");
+      elf.set([0x7f, 0x45, 0x4c, 0x46], 0);
+      const elfPath = join(dir, "linux-app");
+      const asarPath = join(dir, "app.asar");
+      writeFileSync(elfPath, elf);
+      writeFileSync(asarPath, buildSyntheticAsarArchive());
+
+      const fuseRes = inspectElectronFusesFile(elfPath);
+      expect(fuseRes.found).toBe(true);
+      expect(fuseRes.findings.map((f) => f.ruleId)).toEqual(["FUSE-003"]);
+
+      const asarRes = inspectAsarFile(asarPath);
+      expect(asarRes.totalFiles).toBe(3);
+      expect(asarRes.packages.map((p) => p.purl)).toEqual([
+        "pkg:npm/elliptic@6.5.4",
+        "pkg:npm/%40noble/curves@1.4.0",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("targets CFBundleExecutable, scans Helper apps, tracks sandbox, and correlates NODE_OPTIONS with TCC", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bp-macos-"));
+    try {
+      const appDir = join(dir, "Demo.app");
+      mkdirSync(join(appDir, "Contents/MacOS"), { recursive: true });
+      mkdirSync(join(appDir, "Contents/Resources"), { recursive: true });
+      mkdirSync(join(appDir, "Contents/Frameworks/Electron Framework.framework"), { recursive: true });
+      mkdirSync(join(appDir, "Contents/Frameworks/Demo Helper.app/Contents/MacOS"), { recursive: true });
+
+      writeFileSync(
+        join(appDir, "Contents/Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Demo|App</string>
+  <key>CFBundleShortVersionString</key><string>1.2.3</string>
+  <key>CFBundleIdentifier</key><string>dev.koodikiht.demo</string>
+  <key>CFBundleExecutable</key><string>DemoBin</string>
+</dict></plist>`,
+      );
+
+      writeFileSync(
+        join(appDir, "Contents/MacOS/a_proxy.inherit"),
+        `<plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>`,
+      );
+
+      const mainPlist = `<!-- Copyright -->\n<plist version="1.0"><dict>
+        <key>com.apple.security.app-sandbox</key><true/>
+        <key>com.apple.security.device.camera</key><true/>
+      </dict></plist>`;
+      const mainXml = new TextEncoder().encode(mainPlist);
+      const mainMacho = new Uint8Array(64 + 8 + mainXml.byteLength);
+      mainMacho.set([0xcf, 0xfa, 0xed, 0xfe], 0);
+      mainMacho.set([0xfa, 0xde, 0x71, 0x71], 32);
+      new DataView(mainMacho.buffer).setUint32(36, 8 + mainXml.byteLength, false);
+      mainMacho.set(mainXml, 40);
+      writeFileSync(join(appDir, "Contents/MacOS/DemoBin"), mainMacho);
+
+      writeFileSync(
+        join(appDir, "Contents/Frameworks/Electron Framework.framework/Electron Framework"),
+        buildSyntheticBinaryWithFuses("01101110"),
+      );
+
+      writeFileSync(
+        join(appDir, "Contents/Frameworks/Demo Helper.app/Contents/Info.plist"),
+        `<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Demo Helper</string></dict></plist>`,
+      );
+      const helperPlist = `<plist version="1.0"><dict>
+        <key>com.apple.security.cs.disable-library-validation</key><true/>
+        <key>com.apple.security.device.microphone</key><true/>
+      </dict></plist>`;
+      const helperXml = new TextEncoder().encode(helperPlist);
+      const helperMacho = new Uint8Array(64 + 8 + helperXml.byteLength);
+      helperMacho.set([0xcf, 0xfa, 0xed, 0xfe], 0);
+      helperMacho.set([0xfa, 0xde, 0x71, 0x71], 32);
+      new DataView(helperMacho.buffer).setUint32(36, 8 + helperXml.byteLength, false);
+      helperMacho.set(helperXml, 40);
+      writeFileSync(join(appDir, "Contents/Frameworks/Demo Helper.app/Contents/MacOS/Demo Helper"), helperMacho);
+
+      writeFileSync(join(appDir, "Contents/Resources/app.asar"), buildSyntheticAsarArchive());
+
+      const rep = scanAppBundleDirectory(appDir);
+      expect(rep.app?.name).toBe("Demo|App");
+      expect(rep.app?.version).toBe("1.2.3");
+      expect(rep.macho?.sandboxed).toBe(true);
+      expect(rep.macho?.binaryPath).toContain("DemoBin");
+      expect(rep.machoHelpers?.length).toBe(1);
+      expect(rep.findings.map((f) => f.ruleId)).toContain("MACHO-005");
+      expect(rep.findings.map((f) => f.ruleId)).toContain("MACHO-003");
+
+      const md = formatMarkdown(rep);
+      expect(md).toContain("Demo\\|App");
+      expect(md).toContain("ON (hdr:NO)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scans multi-app container directory, skips non-Electron apps, and survives malformed ASAR", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bp-apps-"));
+    try {
+      mkdirSync(join(dir, "PlainNative.app/Contents/MacOS"), { recursive: true });
+      mkdirSync(join(dir, "BrokenElectron.app/Contents/Resources"), { recursive: true });
+      writeFileSync(join(dir, "BrokenElectron.app/Contents/Resources/app.asar"), new Uint8Array([1, 2, 3, 4]));
+
+      const batch = scanApplicationsDirectory(dir);
+      expect(batch.apps.length).toBe(1);
+      expect(batch.skipped.length).toBe(1);
+      expect(batch.findings.map((f) => f.ruleId)).toContain("ASAR-000");
+
+      const sarif = JSON.parse(formatSarif(batch));
+      expect(sarif.runs[0].tool.driver.rules[0].shortDescription.text).toBe(
+        "ASAR archive header could not be parsed (encrypted or non-standard archive).",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("validates CLI flags upfront and normalizes Windows SARIF URIs", () => {
+    expect(runCli(["--version"])).toBe(0);
+    expect(runCli(["scan", "app.bin", "--unknown-flag"])).toBe(1);
+    expect(runCli(["scan", "app.bin", "--format", "xml"])).toBe(1);
+    expect(runCli(["scan", "app.bin", "--output", "--fail-on", "high"])).toBe(1);
+    expect(runCli(["scan", "app.bin", "--fail-on", "bogus"])).toBe(1);
+
+    const bin = buildSyntheticBinaryWithFuses("10110001");
+    const rep = scanArtifactBuffer(bin, "C:\\Users\\runner\\App\\electron.exe");
+    const sarif = JSON.parse(formatSarif(rep));
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri).toBe(
+      "Users/runner/App/electron.exe",
+    );
   });
 });
