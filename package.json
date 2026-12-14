@@ -1,6 +1,6 @@
 {
   "name": "bundle-provenance",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Post-build binary and client bundle supply-chain auditor (Electron Fuses, Mach-O entitlements, ASAR Pickle, SourceMap v3, CycloneDX v1.6, SARIF v2.1.0)",
   "license": "MIT",
   "author": "Mark (malfunctionAI) <contact@koodikiht.dev>",
