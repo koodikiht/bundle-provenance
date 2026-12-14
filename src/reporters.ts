@@ -23,7 +23,6 @@ const STATIC_RULE_DESCRIPTIONS: Record<string, string> = {
   "ASAR-000": "ASAR archive header could not be parsed (encrypted or non-standard archive).",
   "ASAR-001": "Path traversal segment detected inside ASAR archive header tree.",
   "ASAR-002": "ASAR archive lacks complete per-file SHA-256 block integrity metadata.",
-  "ASAR-003": "Embedded native binary addons detected inside ASAR archive (inventory).",
   "BUNDLE-001": "Undeclared phantom package recovered from compiled bundle or SourceMap.",
 };
 
@@ -348,7 +347,7 @@ function compactFindingSummary(app: AuditReport, f: Finding): string {
     return "ASAR integrity fuse disabled (header hashes present)";
   }
   if (f.ruleId === "MACHO-005") {
-    const match = f.message.match(/\(([^)]+)\)/);
+    const match = f.message.match(/fuse\(s\) \(([^)]+)\)/);
     const vec = match ? match[1] : "Node/inspect";
     return `${vec} + TCC entitlements via launchd`;
   }
@@ -460,7 +459,7 @@ export function formatBatchTextSummary(
 
   const s = report.summary;
   lines.push(
-    `Scanned: ${s.scannedApps} Electron app(s) | Skipped: ${s.skippedEntries} | Findings: ${s.critical} critical, ${s.high} high, ${s.medium} medium (${s.low} low inventory)`,
+    `Scanned: ${s.scannedApps} Electron app(s) | Skipped: ${s.skippedEntries} | Findings: ${s.critical} critical, ${s.high} high, ${s.medium} medium, ${s.low} low`,
   );
 
   for (const app of report.apps) {
@@ -552,7 +551,7 @@ export function formatTextSummary(report: AuditReport): string {
 
   const c = countRiskFindings(report.findings);
   lines.push(
-    `[AUDIT] Findings: ${c.riskTotal} risk (${c.critical} critical, ${c.high} high, ${c.medium} medium) + ${c.low} low inventory`,
+    `[AUDIT] Findings: ${report.findings.length} (${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.low} low)`,
   );
   for (const finding of report.findings) {
     lines.push(`  - [${finding.severity}] ${finding.ruleId}: ${finding.message}`);

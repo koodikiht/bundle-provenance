@@ -129,15 +129,6 @@ function parseAsarTree(
     });
   }
 
-  if (nativeBinaries.length > 0) {
-    findings.push({
-      ruleId: "ASAR-003",
-      severity: "LOW",
-      message: `Embedded native binary addons detected (${nativeBinaries.length}): ${nativeBinaries.slice(0, 5).join(", ")}`,
-      location: archivePath,
-    });
-  }
-
   return {
     headerSize,
     jsonByteLength,

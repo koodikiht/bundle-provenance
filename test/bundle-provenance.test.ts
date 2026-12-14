@@ -146,7 +146,7 @@ describe("bundle-provenance v0.1.0 core verification", () => {
     ]);
     expect(res.packages[0]?.sha256).toHaveLength(64);
     expect(res.findings.map((f) => f.ruleId)).toContain("ASAR-002");
-    expect(res.findings.map((f) => f.ruleId)).toContain("ASAR-003");
+    expect(res.findings.map((f) => f.ruleId)).not.toContain("ASAR-003");
   });
 
   test("reconstructs SourceMap v3 lineage, flags phantom dependencies, and extracts endpoints", () => {
@@ -224,7 +224,33 @@ describe("bundle-provenance v0.1.0 core verification", () => {
       "com.apple.security.device.camera",
     ]);
     expect(res.findings.map((f) => f.ruleId)).toContain("MACHO-001");
-    expect(res.findings[0]?.message).toContain("bypasses hardened Electron Fuses");
+    expect(res.findings[0]?.message).toContain(
+      "bypasses hardened Electron Fuses: RunAsNode=disabled, NodeOptions=disabled",
+    );
+  });
+
+  test("lists only disabled Electron fuses in MACHO-001 bypass suffix on partial hardening", () => {
+    const plistXml = `<plist version="1.0"><dict>
+      <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>
+      <key>com.apple.security.cs.disable-library-validation</key><true/>
+    </dict></plist>`;
+    const xmlBytes = new TextEncoder().encode(plistXml);
+    const blobLen = 8 + xmlBytes.byteLength;
+    const machoStub = new Uint8Array(32 + blobLen + 16);
+    machoStub.set([0xfa, 0xde, 0x71, 0x71], 32);
+    new DataView(machoStub.buffer).setUint32(36, blobLen, false);
+    machoStub.set(xmlBytes, 40);
+
+    const partialFuses = inspectElectronFuses(buildSyntheticBinaryWithFuses("01101110"), "Framework");
+    const partialRes = inspectMachoEntitlements(machoStub, "Contents/MacOS/App", partialFuses);
+    const partialMsg = partialRes.findings.find((f) => f.ruleId === "MACHO-001")?.message ?? "";
+    expect(partialMsg).toContain("bypasses hardened Electron Fuse: RunAsNode=disabled");
+    expect(partialMsg).not.toContain("NodeOptions=disabled");
+
+    const unhardenedFuses = inspectElectronFuses(buildSyntheticBinaryWithFuses("11101110"), "Framework");
+    const unhardenedRes = inspectMachoEntitlements(machoStub, "Contents/MacOS/App", unhardenedFuses);
+    const unhardenedMsg = unhardenedRes.findings.find((f) => f.ruleId === "MACHO-001")?.message ?? "";
+    expect(unhardenedMsg).not.toContain("bypasses hardened Electron");
   });
 
   test("skips string-literal sentinel matches and checks all Universal binary slices", () => {

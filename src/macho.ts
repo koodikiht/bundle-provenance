@@ -132,14 +132,17 @@ export function inspectMachoEntitlements(
   const hasCsDebugger = enabledSet.has("com.apple.security.cs.debugger");
 
   const fuseMap = new Map(fusesResult?.fuses.map((f) => [f.name, f.state]) ?? []);
-  const fusesHardened =
-    fuseMap.get("RunAsNode") === "disabled" ||
-    fuseMap.get("EnableNodeOptionsEnvironmentVariable") === "disabled";
+  const disabledFuses: string[] = [];
+  if (fuseMap.get("RunAsNode") === "disabled") disabledFuses.push("RunAsNode=disabled");
+  if (fuseMap.get("EnableNodeOptionsEnvironmentVariable") === "disabled") {
+    disabledFuses.push("NodeOptions=disabled");
+  }
 
   if (hasDyldEnv && hasDisableLibVal) {
-    const fuseNote = fusesHardened
-      ? " (bypasses hardened Electron Fuses RunAsNode=disabled / NodeOptions=disabled)"
-      : "";
+    const fuseNote =
+      disabledFuses.length > 0
+        ? ` (bypasses hardened Electron ${disabledFuses.length === 1 ? "Fuse" : "Fuses"}: ${disabledFuses.join(", ")})`
+        : "";
     const tccNote =
       tccEntitlements.length > 0
         ? `; enables unsigned DYLD_INSERT_LIBRARIES injection into a TCC-entitled binary (${tccEntitlements.join(", ")})`

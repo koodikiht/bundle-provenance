@@ -51,7 +51,6 @@ const SEVERITY_RANK: Record<string, number> = {
   HIGH: 3,
   MEDIUM: 2,
   LOW: 1,
-  INFO: 0,
 };
 
 function hasNativeExecutableMagic(filePath: string): boolean {
