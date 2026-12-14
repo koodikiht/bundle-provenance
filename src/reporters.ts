@@ -17,8 +17,9 @@ const STATIC_RULE_DESCRIPTIONS: Record<string, string> = {
   "MACHO-001": "Mach-O Hardened Runtime allows both DYLD environment injection and unsigned library loading.",
   "MACHO-002": "Mach-O entitlement com.apple.security.cs.allow-dyld-environment-variables is enabled.",
   "MACHO-003": "Mach-O entitlement com.apple.security.cs.disable-library-validation is enabled with TCC privileges.",
-  "MACHO-004": "Mach-O debugger or get-task-allow entitlement is enabled in release binary.",
-  "MACHO-005": "Electron Node execution/preload fuse is enabled alongside macOS TCC entitlements.",
+  "MACHO-004": "Mach-O get-task-allow entitlement is enabled in release binary.",
+  "MACHO-005": "Electron execution/preload/inspect fuse is enabled alongside macOS TCC entitlements.",
+  "MACHO-006": "Mach-O cs.debugger entitlement is enabled (outbound debugger capability).",
   "ASAR-000": "ASAR archive header could not be parsed (encrypted or non-standard archive).",
   "ASAR-001": "Path traversal segment detected inside ASAR archive header tree.",
   "ASAR-002": "ASAR archive lacks complete per-file SHA-256 block integrity metadata.",
@@ -183,6 +184,13 @@ function normalizeSarifUri(raw: string): string {
   return relative || "artifact";
 }
 
+function sarifSecuritySeverity(sev: Severity): string {
+  if (sev === "CRITICAL") return "9.3";
+  if (sev === "HIGH") return "7.8";
+  if (sev === "MEDIUM") return "5.0";
+  return "2.0";
+}
+
 export function formatSarif(report: AuditReport | BatchAuditReport): string {
   const rulesMap = new Map<
     string,
@@ -190,6 +198,7 @@ export function formatSarif(report: AuditReport | BatchAuditReport): string {
       id: string;
       shortDescription: { text: string };
       defaultConfiguration: { level: "error" | "warning" | "note" };
+      properties: { "security-severity": string };
     }
   >();
   for (const f of report.findings) {
@@ -198,6 +207,7 @@ export function formatSarif(report: AuditReport | BatchAuditReport): string {
         id: f.ruleId,
         shortDescription: { text: STATIC_RULE_DESCRIPTIONS[f.ruleId] ?? f.message },
         defaultConfiguration: { level: sarifLevel(f.severity) },
+        properties: { "security-severity": sarifSecuritySeverity(f.severity) },
       });
     }
   }
@@ -283,7 +293,7 @@ export function formatMarkdown(report: AuditReport | BatchAuditReport): string {
     "CookieEnc",
     "Sandbox",
     "TCC",
-    "Risk Findings",
+    "Findings",
   ];
   const lines: string[] = [];
   lines.push(`| ${headers.join(" | ")} |`);
@@ -325,7 +335,8 @@ const COMPACT_RULE_TEXT: Record<string, string> = {
   "MACHO-001": "DYLD env injection + disable-library-validation",
   "MACHO-002": "DYLD env injection entitlement enabled",
   "MACHO-003": "disable-library-validation + TCC privileges",
-  "MACHO-004": "Debugger / get-task-allow enabled in release",
+  "MACHO-004": "get-task-allow enabled in release binary",
+  "MACHO-006": "cs.debugger outbound debugger entitlement",
   "ASAR-000": "Unparseable or encrypted ASAR header",
   "ASAR-001": "Path traversal segment inside ASAR tree",
   "ASAR-002": "ASAR lacks per-file SHA-256 block integrity",
@@ -337,9 +348,9 @@ function compactFindingSummary(app: AuditReport, f: Finding): string {
     return "ASAR integrity fuse disabled (header hashes present)";
   }
   if (f.ruleId === "MACHO-005") {
-    return f.severity === "CRITICAL"
-      ? "RunAsNode + TCC entitlements via launchd"
-      : "NODE_OPTIONS + TCC entitlements via launchd";
+    const match = f.message.match(/\(([^)]+)\)/);
+    const vec = match ? match[1] : "Node/inspect";
+    return `${vec} + TCC entitlements via launchd`;
   }
   const base = COMPACT_RULE_TEXT[f.ruleId] ?? f.message;
   if (f.ruleId === "MACHO-003" && f.location && basename(f.location).toLowerCase().includes("helper")) {
@@ -409,7 +420,7 @@ export function formatBatchTextSummary(
     "Cookies",
     "Sbx",
     "TCC",
-    "Risk",
+    "Findings",
   ];
 
   let hasAsarMismatchStar = false;
@@ -449,7 +460,7 @@ export function formatBatchTextSummary(
 
   const s = report.summary;
   lines.push(
-    `Scanned: ${s.scannedApps} Electron app(s) | Skipped: ${s.skippedEntries} | Risk: ${s.critical} critical, ${s.high} high, ${s.medium} medium (${s.low} low inventory)`,
+    `Scanned: ${s.scannedApps} Electron app(s) | Skipped: ${s.skippedEntries} | Findings: ${s.critical} critical, ${s.high} high, ${s.medium} medium (${s.low} low inventory)`,
   );
 
   for (const app of report.apps) {

@@ -321,6 +321,20 @@ export function scanAppBundleDirectory(appDir: string): AuditReport {
     }
   }
 
+  const hasMacho005 = findings.some((f) => f.ruleId === "MACHO-005");
+  const hasFuse005 = findings.some((f) => f.ruleId === "FUSE-005");
+  if (hasMacho005 || hasFuse005) {
+    report.findings = findings.filter((f) => {
+      if (hasMacho005 && (f.ruleId === "FUSE-001" || f.ruleId === "FUSE-002" || f.ruleId === "FUSE-003")) {
+        return false;
+      }
+      if (hasFuse005 && f.ruleId === "ASAR-002") {
+        return false;
+      }
+      return true;
+    });
+  }
+
   return report;
 }
 

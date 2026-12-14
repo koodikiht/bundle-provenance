@@ -39,18 +39,18 @@ bun run check
 
 Sample output from a local macOS machine (`bundle-provenance scan /Applications --format markdown`):
 
-| App | Version | RunAsNode | NODE_OPTIONS | ASAR Integrity | OnlyAsar | CookieEnc | Sandbox | TCC | Risk Findings |
+| App | Version | RunAsNode | NODE_OPTIONS | ASAR Integrity | OnlyAsar | CookieEnc | Sandbox | TCC | Findings |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Bitwarden | 2026.11.0 | OFF | OFF | ON (hdr:YES) | ON | ON | YES | - | 0 |
 | Signal | 8.38.0 | OFF | OFF | ON (hdr:YES) | ON | ON | NO | audio-input, camera, microphone, photos-library | 0 |
-| VSCodium | 1.143.17232 | ON | ON | OFF (hdr:NO) | OFF | OFF | NO | apple-events, audio-input, camera | 8 (2C/3H/3M) |
+| VSCodium | 1.143.17232 | ON | ON | OFF (hdr:NO) | OFF | OFF | NO | apple-events, audio-input, camera | 4 (2H/2M) |
 
-Note on IDEs: editors such as VS Code or VSCodium keep `RunAsNode` enabled for their extension host and CLI. `bundle-provenance` reports raw binary posture without vendor allowlists.
+Threat model: same-user local attacker (`CVSS AV:L/PR:L`), not remote RCE. `CRITICAL` fires only on Hardened Runtime bypasses (`MACHO-001`), debug-signed releases (`get-task-allow`), or ASAR path traversal (`ASAR-001`). IDEs like VSCodium keep `RunAsNode` on for extension hosts, and system TCC grants without an entitlement (Full Disk Access, Screen Recording) stay invisible statically.
 
 ## Checks
 
 - `FUSE-001..007` (`src/fuses.ts`): locates the 32-byte Electron Fuse v1 sentinel (`dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX`) across ELF, Mach-O, and PE binaries via chunked reads, decodes the fuse vector (`RunAsNode`, `EnableCookieEncryption`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments`, `EnableEmbeddedAsarIntegrityValidation`, `OnlyLoadAppFromAsar`), skips `FUSE-005` on Linux ELF where Electron does not enforce ASAR integrity, and flags architecture-slice drift in universal binaries (`FUSE-007`).
-- `MACHO-001..005` (`src/macho.ts`): parses embedded `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xfade7171`) XML plist blobs in `CFBundleExecutable` and `Contents/Frameworks/*Helper*.app` binaries. Tracks `app-sandbox`, `cs.allow-dyld-environment-variables`, `cs.disable-library-validation`, `cs.debugger`, and `get-task-allow` alongside macOS TCC grants and Electron fuse states.
+- `MACHO-001..006` (`src/macho.ts`): parses embedded `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xfade7171`) XML plist blobs in `CFBundleExecutable` and `Contents/Frameworks/*Helper*.app` binaries. Tracks `app-sandbox`, `cs.allow-dyld-environment-variables`, `cs.disable-library-validation`, `get-task-allow` (`MACHO-004`), and `cs.debugger` (`MACHO-006`) alongside macOS TCC grants and Electron fuse states.
 - `ASAR-000..003` (`src/asar.ts`): reads the 16-byte little-endian `UInt32` Chromium Pickle header and nested `package.json` slices directly from offsets. Flags unparseable headers (`ASAR-000`), `..` path traversal entries (`ASAR-001`), missing block integrity hashes (`ASAR-002`), and native `.node` / `.dylib` / `.so` / `.dll` addons (`ASAR-003` inventory).
 - `BUNDLE-001` (`src/sourcemap.ts`): reconstructs package versions from `SourceMap v3` `sources` paths (including `.pnpm` stores) and `@license` banners. Flags undeclared packages missing from `--manifest` and extracts hardcoded `https://` and `wss://` endpoints.
 

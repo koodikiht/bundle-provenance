@@ -98,7 +98,7 @@ function evaluateFuseSlice(
   if (byName.get("RunAsNode")?.state === "enabled") {
     findings.push({
       ruleId: "FUSE-001",
-      severity: "CRITICAL",
+      severity: "HIGH",
       message: "RunAsNode fuse is enabled; binary can be invoked as an arbitrary Node.js interpreter via ELECTRON_RUN_AS_NODE=1",
       location,
       offsetHex,

@@ -77,5 +77,8 @@ declare module "bun:test" {
     toContain(expected: unknown): void;
     toHaveLength(expected: number): void;
     toBeGreaterThan(expected: number): void;
+    not: {
+      toContain(expected: unknown): void;
+    };
   };
 }

@@ -104,7 +104,7 @@ export function inspectBundleAndSourceMap(
     if (pkg.undeclared) {
       findings.push({
         ruleId: "BUNDLE-001",
-        severity: "HIGH",
+        severity: "MEDIUM",
         message: `Phantom (undeclared) package embedded in compiled bundle but absent from declared manifest: ${pkg.purl}`,
         location: pkg.sourcePath,
       });
@@ -125,7 +125,7 @@ export function inspectBundleAndSourceMap(
 
   return {
     packages: Array.from(packagesByPurl.values()),
-    endpoints: Array.from(endpointSet).sort(),
+    endpoints: Array.from(endpointSet).toSorted(),
     findings,
   };
 }

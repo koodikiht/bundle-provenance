@@ -399,6 +399,8 @@ describe("bundle-provenance v0.1.0 core verification", () => {
       expect(rep.machoHelpers?.length).toBe(1);
       expect(rep.findings.map((f) => f.ruleId)).toContain("MACHO-005");
       expect(rep.findings.map((f) => f.ruleId)).toContain("MACHO-003");
+      expect(rep.findings.map((f) => f.ruleId)).not.toContain("FUSE-003");
+      expect(rep.findings.find((f) => f.ruleId === "MACHO-005")?.severity).toBe("HIGH");
 
       const md = formatMarkdown(rep);
       expect(md).toContain("Demo\\|App");
@@ -442,5 +444,26 @@ describe("bundle-provenance v0.1.0 core verification", () => {
     expect(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri).toBe(
       "Users/runner/App/electron.exe",
     );
+    expect(sarif.runs[0].tool.driver.rules[0].properties["security-severity"]).toBe("7.8");
+  });
+
+  test("splits get-task-allow (CRITICAL) from cs.debugger (LOW) and keeps BUNDLE-001 at MEDIUM", () => {
+    const plistXml = `<plist version="1.0"><dict>
+      <key>com.apple.security.get-task-allow</key><true/>
+      <key>com.apple.security.cs.debugger</key><true/>
+    </dict></plist>`;
+    const xmlBytes = new TextEncoder().encode(plistXml);
+    const machoStub = new Uint8Array(32 + 8 + xmlBytes.byteLength);
+    machoStub.set([0xfa, 0xde, 0x71, 0x71], 32);
+    new DataView(machoStub.buffer).setUint32(36, 8 + xmlBytes.byteLength, false);
+    machoStub.set(xmlBytes, 40);
+
+    const res = inspectMachoEntitlements(machoStub, "App");
+    expect(res.findings.find((f) => f.ruleId === "MACHO-004")?.severity).toBe("CRITICAL");
+    expect(res.findings.find((f) => f.ruleId === "MACHO-006")?.severity).toBe("LOW");
+
+    const bundleRes = inspectBundleAndSourceMap("/*! @license axios v1.7.2 */", undefined, {}, "app.js");
+    expect(bundleRes.findings[0]?.ruleId).toBe("BUNDLE-001");
+    expect(bundleRes.findings[0]?.severity).toBe("MEDIUM");
   });
 });

@@ -128,9 +128,8 @@ export function inspectMachoEntitlements(
 
   const hasDyldEnv = enabledSet.has("com.apple.security.cs.allow-dyld-environment-variables");
   const hasDisableLibVal = enabledSet.has("com.apple.security.cs.disable-library-validation");
-  const hasDebugger =
-    enabledSet.has("com.apple.security.cs.debugger") ||
-    enabledSet.has("com.apple.security.get-task-allow");
+  const hasGetTaskAllow = enabledSet.has("com.apple.security.get-task-allow");
+  const hasCsDebugger = enabledSet.has("com.apple.security.cs.debugger");
 
   const fuseMap = new Map(fusesResult?.fuses.map((f) => [f.name, f.state]) ?? []);
   const fusesHardened =
@@ -155,9 +154,9 @@ export function inspectMachoEntitlements(
   } else if (hasDyldEnv) {
     findings.push({
       ruleId: "MACHO-002",
-      severity: "HIGH",
+      severity: "MEDIUM",
       message:
-        "Mach-O entitlement 'com.apple.security.cs.allow-dyld-environment-variables' is enabled; process accepts DYLD_* environment injection across privilege boundaries",
+        "Mach-O entitlement 'com.apple.security.cs.allow-dyld-environment-variables' is enabled; accepts DYLD_* injection of same-Team-ID or Apple-signed libraries under Library Validation",
       location,
       offsetHex: offsetHex ?? undefined,
     });
@@ -173,31 +172,39 @@ export function inspectMachoEntitlements(
     });
   }
 
-  if (hasDebugger) {
+  if (hasGetTaskAllow) {
     findings.push({
       ruleId: "MACHO-004",
-      severity: "HIGH",
+      severity: "CRITICAL",
       message:
-        "Mach-O entitlement 'cs.debugger' or 'get-task-allow' is enabled in release artifact; permits task_for_pid / debugger attachment",
+        "Mach-O entitlement 'com.apple.security.get-task-allow' is enabled in release artifact; permits arbitrary local task_for_pid debugger attachment",
+      location,
+      offsetHex: offsetHex ?? undefined,
+    });
+  }
+
+  if (hasCsDebugger) {
+    findings.push({
+      ruleId: "MACHO-006",
+      severity: "LOW",
+      message:
+        "Mach-O entitlement 'com.apple.security.cs.debugger' is enabled (outbound debugger capability, expected for IDEs)",
       location,
       offsetHex: offsetHex ?? undefined,
     });
   }
 
   if (emitFuseCorrelation && tccEntitlements.length > 0) {
-    if (fuseMap.get("RunAsNode") === "enabled") {
-      findings.push({
-        ruleId: "MACHO-005",
-        severity: "CRITICAL",
-        message: `Electron 'RunAsNode' fuse is enabled while Mach-O binary holds macOS TCC entitlements (${tccEntitlements.join(", ")}); ELECTRON_RUN_AS_NODE=1 can run arbitrary JS under the app's TCC identity when launched as the responsible process via launchd`,
-        location,
-        offsetHex: offsetHex ?? undefined,
-      });
-    } else if (fuseMap.get("EnableNodeOptionsEnvironmentVariable") === "enabled") {
+    const activeVectors: string[] = [];
+    if (fuseMap.get("RunAsNode") === "enabled") activeVectors.push("RunAsNode");
+    if (fuseMap.get("EnableNodeOptionsEnvironmentVariable") === "enabled") activeVectors.push("NODE_OPTIONS");
+    if (fuseMap.get("EnableNodeCliInspectArguments") === "enabled") activeVectors.push("--inspect");
+
+    if (activeVectors.length > 0) {
       findings.push({
         ruleId: "MACHO-005",
         severity: "HIGH",
-        message: `Electron 'EnableNodeOptionsEnvironmentVariable' fuse is enabled while Mach-O binary holds macOS TCC entitlements (${tccEntitlements.join(", ")}); NODE_OPTIONS preload injection can run arbitrary JS under the app's TCC identity when launched as the responsible process via launchd`,
+        message: `Electron fuse(s) (${activeVectors.join(", ")}) enabled while Mach-O binary holds macOS TCC entitlements (${tccEntitlements.join(", ")}); local execution can inherit TCC identity when launched as the responsible process via launchd`,
         location,
         offsetHex: offsetHex ?? undefined,
       });
