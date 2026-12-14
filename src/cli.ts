@@ -698,6 +698,12 @@ export function runCli(args: string[]): number {
     return 1;
   }
 
+  const colorTty =
+    !opts.outputPath &&
+    Boolean(process.stdout?.isTTY) &&
+    (process.env.NO_COLOR ?? "") === "" &&
+    process.env.TERM !== "dumb";
+
   let serialized: string;
   if (opts.format === "cyclonedx") {
     serialized = formatCycloneDx(report as AuditReport);
@@ -708,7 +714,7 @@ export function runCli(args: string[]): number {
   } else if (opts.format === "markdown") {
     serialized = formatMarkdown(report);
   } else if (isBatchReport(report)) {
-    serialized = formatBatchTextSummary(report);
+    serialized = formatBatchTextSummary(report, { color: colorTty });
   } else {
     serialized = formatTextSummary(report);
   }

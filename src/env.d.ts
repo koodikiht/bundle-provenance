@@ -8,6 +8,8 @@ declare interface ImportMeta {
 
 declare const process: {
   argv: string[];
+  env: Record<string, string | undefined>;
+  stdout?: { isTTY?: boolean };
   cwd(): string;
   exit(code?: number): never;
 };
